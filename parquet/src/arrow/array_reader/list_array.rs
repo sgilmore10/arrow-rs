@@ -657,7 +657,7 @@ mod tests {
             ProjectionMask::all(),
             file_metadata.key_value_metadata(),
             &[],
-            &ArrowSchemaOptions::default()
+            &ArrowSchemaOptions::default(),
         )
         .unwrap();
 
