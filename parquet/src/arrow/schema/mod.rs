@@ -73,6 +73,7 @@ pub(crate) struct ArrowSchemaOptions {
     pub(crate) string_override: Option<ArrowStringType>,
     pub(crate) binary_override: Option<ArrowBinaryType>,
     pub(crate) list_override: Option<ArrowListType>,
+    pub add_time_adjusted_to_utc_key: bool
 }
 
 #[derive(Debug, Default, Clone)]

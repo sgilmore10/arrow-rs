@@ -10,7 +10,7 @@ use crate::arrow::schema::primitive::convert_primitive;
 use crate::arrow::schema::virtual_type::{RowGroupIndex, RowNumber};
 use crate::arrow::schema::{ArrowListType, ArrowSchemaOptions, ParquetToArrowSchemaOptions};
 use crate::arrow::{PARQUET_FIELD_ID_META_KEY, ProjectionMask};
-use crate::basic::{ConvertedType, Repetition};
+use crate::basic::{ConvertedType, LogicalType, Repetition, TimeType};
 use crate::errors::ParquetError;
 use crate::errors::Result;
 use crate::schema::types::{SchemaDescriptor, Type, TypePtr};
@@ -21,6 +21,18 @@ fn get_repetition(t: &Type) -> Repetition {
     match info.has_repetition() {
         true => info.repetition(),
         false => Repetition::REQUIRED,
+    }
+}
+
+fn is_arrow_time32_or_time64(arrow_type: &DataType) -> bool {
+    matches!(arrow_type, &DataType::Time32(..) | &DataType::Time64(..))
+}
+
+fn is_parquet_time_type_adjusted_to_utc(parquet_type: &Type) -> bool {
+    if let Some(logical_type) = parquet_type.get_basic_info().logical_type_ref() {
+        matches!(logical_type, LogicalType::Time (TimeType {is_adjusted_to_u_t_c: true, ..}))
+    } else {
+        false
     }
 }
 
@@ -94,13 +106,12 @@ impl ParquetField {
             None => None,
         };
 
-        let arrow_field = convert_field(
-            parquet_field_type,
-            &self,
+        let arrow_field = self.into_arrow_field(
+            parquet_field_type, 
             arrow_field,
             // Only add the field id to the list and not to the element
             false,
-        )?
+            false)? // TODO: Thread this through
         .with_nullable(false);
 
         let arrow_type = if let Some(list_type_override) = list_data_type_override {
@@ -134,6 +145,65 @@ impl ParquetField {
             ParquetFieldType::Group { children } => Some(children),
             ParquetFieldType::Virtual(_) => None,
         }
+    }
+
+    /// Computes the Arrow [`Field`] for a child column
+    ///
+    /// The resulting Arrow [`Field`] will have the type dictated by the Parquet `field`, a name
+    /// dictated by the `parquet_type`, and any metadata from `arrow_hint`
+    pub fn into_arrow_field(
+        &self,
+        parquet_type: &Type,
+        arrow_hint: Option<&Field>,
+        add_field_id: bool,
+        add_time_adjusted_to_utc_key: bool) -> Result<Field, ParquetError> {
+
+        let name = parquet_type.name();
+        let data_type = self.arrow_type.clone();
+        let nullable = self.nullable;
+
+        let mut arrow_field = match arrow_hint {
+            Some(hint) => {
+                // If the inferred type is a dictionary, preserve dictionary metadata
+                #[expect(deprecated)]
+                let field = match (&data_type, hint.dict_id(), hint.dict_is_ordered()) {
+                    (DataType::Dictionary(_, _), Some(id), Some(ordered)) =>
+                    {
+                        #[expect(deprecated)]
+                        Field::new_dict(name, data_type, nullable, id, ordered)
+                    }
+                    _ => Field::new(name, data_type, nullable),
+                };
+
+                Ok(field.with_metadata(hint.metadata().clone()))
+            }
+            None => {
+                let mut ret = Field::new(name, data_type, nullable);
+                let basic_info = parquet_type.get_basic_info();
+                if add_field_id && basic_info.has_id() {
+                    let mut meta = HashMap::with_capacity(1);
+                    meta.insert(
+                        PARQUET_FIELD_ID_META_KEY.to_string(),
+                        basic_info.id().to_string(),
+                    );
+                    ret.set_metadata(meta);
+                }
+                try_add_extension_type(ret, parquet_type)
+            }
+        }?;
+        
+        if add_time_adjusted_to_utc_key &&
+            is_arrow_time32_or_time64(arrow_field.data_type()) &&
+            is_parquet_time_type_adjusted_to_utc(parquet_type) {
+            // Add a key-value pair is_adjusted_to_utc = true to the
+            // field's metadata.
+            //
+            // For round-tripping purpose, do not add this key if
+            // the parquet time type is NOT adjusted to UTC.
+            let metadata_mut = arrow_field.metadata_mut();
+            metadata_mut.insert("is_adjusted_to_utc", "true");
+        }
+        Ok(arrow_field)
     }
 }
 
@@ -181,6 +251,7 @@ struct VisitorContext<'a> {
     treat_repeated_as_list_arrow_hint: bool,
 
     arrow_schema_options: &'a ArrowSchemaOptions,
+
 }
 
 impl VisitorContext<'_> {
@@ -368,7 +439,7 @@ impl Visitor {
             if let Some(child) = self.dispatch(parquet_field, child_ctx)? {
                 // The child type returned may be different from what is encoded in the arrow
                 // schema in the event of a mismatch or a projection
-                child_fields.push(convert_field(parquet_field, &child, arrow_field, true)?);
+                child_fields.push(child.into_arrow_field(parquet_field, arrow_field, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?);
                 children.push(child);
             }
         }
@@ -517,11 +588,12 @@ impl Visitor {
         match (maybe_key, maybe_value) {
             (Some(key), Some(value)) => {
                 let key_field = Arc::new(
-                    convert_field(map_key, &key, arrow_key, true)?
+                    key.into_arrow_field(map_key, arrow_key, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?
                         // The key is always non-nullable (#5630)
                         .with_nullable(false),
                 );
-                let value_field = Arc::new(convert_field(map_value, &value, arrow_value, true)?);
+                let value_field = Arc::new(
+                    value.into_arrow_field(map_value, arrow_value, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?);
                 let field_metadata = arrow_map
                     .map(|field| field.metadata().clone())
                     .unwrap_or_default();
@@ -666,7 +738,9 @@ impl Visitor {
 
         match self.dispatch(item_type, new_context) {
             Ok(Some(item)) => {
-                let item_field = Arc::new(convert_field(item_type, &item, arrow_field, true)?);
+                let item_field = Arc::new(
+                    item.into_arrow_field(item_type, arrow_field, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?
+                );
 
                 // Use arrow type as hint for index size
                 let arrow_type = match context.data_type {
@@ -763,51 +837,6 @@ pub(super) fn convert_virtual_field(
         arrow_type: arrow_field.data_type().clone(),
         field_type: ParquetFieldType::Virtual(virtual_type),
     })
-}
-
-/// Computes the Arrow [`Field`] for a child column
-///
-/// The resulting Arrow [`Field`] will have the type dictated by the Parquet `field`, a name
-/// dictated by the `parquet_type`, and any metadata from `arrow_hint`
-fn convert_field(
-    parquet_type: &Type,
-    field: &ParquetField,
-    arrow_hint: Option<&Field>,
-    add_field_id: bool,
-) -> Result<Field, ParquetError> {
-    let name = parquet_type.name();
-    let data_type = field.arrow_type.clone();
-    let nullable = field.nullable;
-
-    match arrow_hint {
-        Some(hint) => {
-            // If the inferred type is a dictionary, preserve dictionary metadata
-            #[expect(deprecated)]
-            let field = match (&data_type, hint.dict_id(), hint.dict_is_ordered()) {
-                (DataType::Dictionary(_, _), Some(id), Some(ordered)) =>
-                {
-                    #[expect(deprecated)]
-                    Field::new_dict(name, data_type, nullable, id, ordered)
-                }
-                _ => Field::new(name, data_type, nullable),
-            };
-
-            Ok(field.with_metadata(hint.metadata().clone()))
-        }
-        None => {
-            let mut ret = Field::new(name, data_type, nullable);
-            let basic_info = parquet_type.get_basic_info();
-            if add_field_id && basic_info.has_id() {
-                let mut meta = HashMap::with_capacity(1);
-                meta.insert(
-                    PARQUET_FIELD_ID_META_KEY.to_string(),
-                    basic_info.id().to_string(),
-                );
-                ret.set_metadata(meta);
-            }
-            try_add_extension_type(ret, parquet_type)
-        }
-    }
 }
 
 /// Computes the [`ParquetField`] for the provided [`SchemaDescriptor`] with `leaf_columns` listing
