@@ -61,13 +61,9 @@ impl ParquetField {
     /// Converts `self` into an arrow list, with its current type as the field type
     ///
     /// This is used to convert repeated columns, into their arrow representation
-    fn into_list(self, name: &str, list_type_override: Option<&ArrowListType>) -> Self {
-        let item_field = Arc::new(Field::new(name, self.arrow_type.clone(), false));
-        let arrow_type = if let Some(list_type_override) = list_type_override {
-            list_type_override.apply_override(item_field)
-        } else {
-            DataType::List(item_field)
-        };
+    fn into_list(self, name: &str, arrow_schema_options: &ArrowSchemaOptions) -> Self {
+        let arrow_type = DataType::List(Arc::new(Field::new(name, self.arrow_type.clone(), false)));
+        let arrow_type = arrow_schema_options.apply_list_override(arrow_type);
 
         ParquetField {
             rep_level: self.rep_level,
@@ -90,7 +86,7 @@ impl ParquetField {
         self,
         parquet_field_type: &Type,
         list_data_type_hint: Option<DataType>,
-        list_data_type_override: Option<&ArrowListType>,
+        arrow_schema_options: &ArrowSchemaOptions,
     ) -> Result<Self, ParquetError> {
         let arrow_field = match &list_data_type_hint {
             Some(
@@ -111,21 +107,18 @@ impl ParquetField {
             arrow_field,
             // Only add the field id to the list and not to the element
             false,
-            false)? // TODO: Thread this through
+            arrow_schema_options.add_time_adjusted_to_utc_key)?
         .with_nullable(false);
 
-        let arrow_type = if let Some(list_type_override) = list_data_type_override {
-            list_type_override.apply_override(Arc::new(arrow_field))
-        } else {
-            match list_data_type_hint {
-                Some(DataType::List(_)) => DataType::List(Arc::new(arrow_field)),
-                Some(DataType::LargeList(_)) => DataType::LargeList(Arc::new(arrow_field)),
-                Some(DataType::FixedSizeList(_, len)) => {
-                    DataType::FixedSizeList(Arc::new(arrow_field), len)
-                }
-                _ => DataType::List(Arc::new(arrow_field)),
+        let arrow_type = match list_data_type_hint {
+            Some(DataType::List(_)) => DataType::List(Arc::new(arrow_field)),
+            Some(DataType::LargeList(_)) => DataType::LargeList(Arc::new(arrow_field)),
+            Some(DataType::FixedSizeList(_, len)) => {
+                DataType::FixedSizeList(Arc::new(arrow_field), len)
             }
+            _ => DataType::List(Arc::new(arrow_field)),
         };
+        let arrow_type = arrow_schema_options.apply_list_override(arrow_type);
 
         Ok(ParquetField {
             rep_level: self.rep_level,
@@ -332,16 +325,15 @@ impl Visitor {
             },
         };
 
-        let list_type_override = &context.arrow_schema_options.list_override;
         Ok(Some(match repetition {
             Repetition::REPEATED if context.treat_repeated_as_list_arrow_hint => primitive_field
                 .into_list_with_arrow_list_hint(
                     primitive_type,
                     context.data_type,
-                    list_type_override.as_ref(),
+                    context.arrow_schema_options
                 )?,
             Repetition::REPEATED => {
-                primitive_field.into_list(primitive_type.name(), list_type_override.as_ref())
+                primitive_field.into_list(primitive_type.name(), context.arrow_schema_options)
             }
             _ => primitive_field,
         }))
@@ -456,17 +448,15 @@ impl Visitor {
             field_type: ParquetFieldType::Group { children },
         };
 
-        let list_type_override = &context.arrow_schema_options.list_override;
-
         Ok(Some(match repetition {
             Repetition::REPEATED if context.treat_repeated_as_list_arrow_hint => struct_field
                 .into_list_with_arrow_list_hint(
                     struct_type,
                     context.data_type,
-                    list_type_override.as_ref(),
+                    context.arrow_schema_options,
                 )?,
             Repetition::REPEATED => {
-                struct_field.into_list(struct_type.name(), list_type_override.as_ref())
+                struct_field.into_list(struct_type.name(), context.arrow_schema_options)
             }
             _ => struct_field,
         }))
