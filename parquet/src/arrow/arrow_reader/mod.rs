@@ -597,6 +597,8 @@ pub struct ArrowReaderOptions {
     pub(crate) file_decryption_properties: Option<Arc<FileDecryptionProperties>>,
 
     virtual_columns: Vec<FieldRef>,
+
+    add_time_adjusted_to_utc_tag: bool,
 }
 
 impl ArrowReaderOptions {
@@ -984,6 +986,12 @@ impl ArrowReaderOptions {
         })
     }
 
+    /// TODO: Add doc.
+    pub fn with_add_time_adjusted_to_utc_tag(mut self, value: bool) -> Self {
+        self.add_time_adjusted_to_utc_tag = value;
+        self
+    }
+
     /// Retrieve the currently set [`PageIndexPolicy`] for the offset index.
     ///
     /// This can be set via [`with_offset_index_policy`][Self::with_offset_index_policy]
@@ -1162,7 +1170,8 @@ impl ArrowReaderMetadata {
                     &ArrowSchemaOptions::default()
                         .with_string_override(options.arrow_string_type.clone())
                         .with_binary_override(options.arrow_binary_type.clone())
-                        .with_list_override(options.arrow_list_type.clone()),
+                        .with_list_override(options.arrow_list_type.clone())
+                        .with_add_time_adjusted_to_utc_tag(options.add_time_adjusted_to_utc_tag),
                 )?;
 
                 Ok(Self {

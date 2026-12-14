@@ -73,7 +73,7 @@ pub(crate) struct ArrowSchemaOptions {
     pub(crate) string_override: Option<ArrowStringType>,
     pub(crate) binary_override: Option<ArrowBinaryType>,
     pub(crate) list_override: Option<ArrowListType>,
-    pub add_time_adjusted_to_utc_key: bool
+    pub(crate) add_time_adjusted_to_utc_tag: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -132,6 +132,11 @@ impl ArrowSchemaOptions {
 
     pub(crate) fn with_binary_override(mut self, type_override: Option<ArrowBinaryType>) -> Self {
         self.binary_override = type_override;
+        self
+    }
+
+    pub(crate) fn with_add_time_adjusted_to_utc_tag(mut self, value: bool) -> Self {
+        self.add_time_adjusted_to_utc_tag = value;
         self
     }
 

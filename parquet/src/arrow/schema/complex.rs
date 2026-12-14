@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::arrow::schema::extension::try_add_extension_type;
 use crate::arrow::schema::primitive::convert_primitive;
 use crate::arrow::schema::virtual_type::{RowGroupIndex, RowNumber};
-use crate::arrow::schema::{ArrowListType, ArrowSchemaOptions, ParquetToArrowSchemaOptions};
+use crate::arrow::schema::{ArrowSchemaOptions, ParquetToArrowSchemaOptions};
 use crate::arrow::{PARQUET_FIELD_ID_META_KEY, ProjectionMask};
 use crate::basic::{ConvertedType, LogicalType, Repetition, TimeType};
 use crate::errors::ParquetError;
@@ -30,7 +30,13 @@ fn is_arrow_time32_or_time64(arrow_type: &DataType) -> bool {
 
 fn is_parquet_time_type_adjusted_to_utc(parquet_type: &Type) -> bool {
     if let Some(logical_type) = parquet_type.get_basic_info().logical_type_ref() {
-        matches!(logical_type, LogicalType::Time (TimeType {is_adjusted_to_u_t_c: true, ..}))
+        matches!(
+            logical_type,
+            LogicalType::Time(TimeType {
+                is_adjusted_to_u_t_c: true,
+                ..
+            })
+        )
     } else {
         false
     }
@@ -102,13 +108,15 @@ impl ParquetField {
             None => None,
         };
 
-        let arrow_field = self.into_arrow_field(
-            parquet_field_type, 
-            arrow_field,
-            // Only add the field id to the list and not to the element
-            false,
-            arrow_schema_options.add_time_adjusted_to_utc_key)?
-        .with_nullable(false);
+        let arrow_field = self
+            .into_arrow_field(
+                parquet_field_type,
+                arrow_field,
+                // Only add the field id to the list and not to the element
+                false,
+                arrow_schema_options.add_time_adjusted_to_utc_tag,
+            )?
+            .with_nullable(false);
 
         let arrow_type = match list_data_type_hint {
             Some(DataType::List(_)) => DataType::List(Arc::new(arrow_field)),
@@ -149,8 +157,8 @@ impl ParquetField {
         parquet_type: &Type,
         arrow_hint: Option<&Field>,
         add_field_id: bool,
-        add_time_adjusted_to_utc_key: bool) -> Result<Field, ParquetError> {
-
+        add_time_adjusted_to_utc_tag: bool,
+    ) -> Result<Field, ParquetError> {
         let name = parquet_type.name();
         let data_type = self.arrow_type.clone();
         let nullable = self.nullable;
@@ -184,10 +192,11 @@ impl ParquetField {
                 try_add_extension_type(ret, parquet_type)
             }
         }?;
-        
-        if add_time_adjusted_to_utc_key &&
-            is_arrow_time32_or_time64(arrow_field.data_type()) &&
-            is_parquet_time_type_adjusted_to_utc(parquet_type) {
+
+        if add_time_adjusted_to_utc_tag
+            && is_arrow_time32_or_time64(arrow_field.data_type())
+            && is_parquet_time_type_adjusted_to_utc(parquet_type)
+        {
             // Add a key-value pair is_adjusted_to_utc = true to the
             // field's metadata.
             //
@@ -244,7 +253,6 @@ struct VisitorContext<'a> {
     treat_repeated_as_list_arrow_hint: bool,
 
     arrow_schema_options: &'a ArrowSchemaOptions,
-
 }
 
 impl VisitorContext<'_> {
@@ -330,7 +338,7 @@ impl Visitor {
                 .into_list_with_arrow_list_hint(
                     primitive_type,
                     context.data_type,
-                    context.arrow_schema_options
+                    context.arrow_schema_options,
                 )?,
             Repetition::REPEATED => {
                 primitive_field.into_list(primitive_type.name(), context.arrow_schema_options)
@@ -431,7 +439,12 @@ impl Visitor {
             if let Some(child) = self.dispatch(parquet_field, child_ctx)? {
                 // The child type returned may be different from what is encoded in the arrow
                 // schema in the event of a mismatch or a projection
-                child_fields.push(child.into_arrow_field(parquet_field, arrow_field, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?);
+                child_fields.push(child.into_arrow_field(
+                    parquet_field,
+                    arrow_field,
+                    true,
+                    context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                )?);
                 children.push(child);
             }
         }
@@ -578,12 +591,21 @@ impl Visitor {
         match (maybe_key, maybe_value) {
             (Some(key), Some(value)) => {
                 let key_field = Arc::new(
-                    key.into_arrow_field(map_key, arrow_key, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?
-                        // The key is always non-nullable (#5630)
-                        .with_nullable(false),
+                    key.into_arrow_field(
+                        map_key,
+                        arrow_key,
+                        true,
+                        context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                    )?
+                    // The key is always non-nullable (#5630)
+                    .with_nullable(false),
                 );
-                let value_field = Arc::new(
-                    value.into_arrow_field(map_value, arrow_value, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?);
+                let value_field = Arc::new(value.into_arrow_field(
+                    map_value,
+                    arrow_value,
+                    true,
+                    context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                )?);
                 let field_metadata = arrow_map
                     .map(|field| field.metadata().clone())
                     .unwrap_or_default();
@@ -728,9 +750,12 @@ impl Visitor {
 
         match self.dispatch(item_type, new_context) {
             Ok(Some(item)) => {
-                let item_field = Arc::new(
-                    item.into_arrow_field(item_type, arrow_field, true, context.arrow_schema_options.add_time_adjusted_to_utc_key)?
-                );
+                let item_field = Arc::new(item.into_arrow_field(
+                    item_type,
+                    arrow_field,
+                    true,
+                    context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                )?);
 
                 // Use arrow type as hint for index size
                 let arrow_type = match context.data_type {
