@@ -2151,7 +2151,7 @@ fn test_time_utc_roundtrip() -> Result<()> {
             true,
         )
         .with_metadata(HashMap::from_iter(vec![(
-            ADJUSTED_TO_UTC_KEY.to_string(),
+            "adjusted_to_utc".to_string(),
             String::new(),
         )])),
         Field::new(
@@ -2160,7 +2160,7 @@ fn test_time_utc_roundtrip() -> Result<()> {
             true,
         )
         .with_metadata(HashMap::from_iter(vec![(
-            ADJUSTED_TO_UTC_KEY.to_string(),
+            "adjusted_to_utc".to_string(),
             String::new(),
         )])),
     ]));

@@ -856,7 +856,7 @@ fn convert_field(
         // a Parquet Time type from an Arrow Time32 or Time64
         // field.
         let metadata_mut = arrow_field.metadata_mut();
-        metadata_mut.insert(ADJUSTED_TO_UTC_KEY, "true");
+        metadata_mut.insert(crate::arrow::schema::ADJUSTED_TO_UTC_KEY, "true");
     }
     Ok(arrow_field)
 }
