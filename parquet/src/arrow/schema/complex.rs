@@ -96,7 +96,7 @@ impl ParquetField {
             arrow_field,
             // Only add the field id to the list and not to the element
             false,
-            arrow_schema_options.add_time_adjusted_to_utc_tag,
+            arrow_schema_options.add_time_adjusted_to_utc_key,
         )?
         .with_nullable(false);
 
@@ -366,7 +366,7 @@ impl Visitor {
                     &child,
                     arrow_field,
                     true,
-                    context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                    context.arrow_schema_options.add_time_adjusted_to_utc_key,
                 )?);
                 children.push(child);
             }
@@ -519,7 +519,7 @@ impl Visitor {
                         &key,
                         arrow_key,
                         true,
-                        context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                        context.arrow_schema_options.add_time_adjusted_to_utc_key,
                     )?
                     // The key is always non-nullable (#5630)
                     .with_nullable(false),
@@ -529,7 +529,7 @@ impl Visitor {
                     &value,
                     arrow_value,
                     true,
-                    context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                    context.arrow_schema_options.add_time_adjusted_to_utc_key,
                 )?);
                 let field_metadata = arrow_map
                     .map(|field| field.metadata().clone())
@@ -680,7 +680,7 @@ impl Visitor {
                     &item,
                     arrow_field,
                     true,
-                    context.arrow_schema_options.add_time_adjusted_to_utc_tag,
+                    context.arrow_schema_options.add_time_adjusted_to_utc_key,
                 )?);
 
                 // Use arrow type as hint for index size
@@ -807,7 +807,7 @@ fn convert_field(
     field: &ParquetField,
     arrow_hint: Option<&Field>,
     add_field_id: bool,
-    add_time_adjusted_to_utc_tag: bool,
+    add_time_adjusted_to_utc_key: bool,
 ) -> Result<Field, ParquetError> {
     let name = parquet_type.name();
     let data_type = field.arrow_type.clone();
@@ -843,7 +843,7 @@ fn convert_field(
         }
     }?;
 
-    if add_time_adjusted_to_utc_tag
+    if add_time_adjusted_to_utc_key
         && is_arrow_time32_or_time64(arrow_field.data_type())
         && is_adjusted_to_utc_parquet_time_type(parquet_type)
     {

@@ -598,7 +598,7 @@ pub struct ArrowReaderOptions {
 
     virtual_columns: Vec<FieldRef>,
 
-    add_time_adjusted_to_utc_tag: bool,
+    add_time_adjusted_to_utc_key: bool,
 }
 
 impl ArrowReaderOptions {
@@ -987,8 +987,8 @@ impl ArrowReaderOptions {
     }
 
     /// TODO: Add doc.
-    pub fn with_add_time_adjusted_to_utc_tag(mut self, value: bool) -> Self {
-        self.add_time_adjusted_to_utc_tag = value;
+    pub fn with_add_time_adjusted_to_utc_key(mut self, value: bool) -> Self {
+        self.add_time_adjusted_to_utc_key = value;
         self
     }
 
@@ -1171,7 +1171,7 @@ impl ArrowReaderMetadata {
                         .with_string_override(options.arrow_string_type.clone())
                         .with_binary_override(options.arrow_binary_type.clone())
                         .with_list_override(options.arrow_list_type.clone())
-                        .with_add_time_adjusted_to_utc_tag(options.add_time_adjusted_to_utc_tag),
+                        .with_add_time_adjusted_to_utc_key(options.add_time_adjusted_to_utc_key),
                 )?;
 
                 Ok(Self {
