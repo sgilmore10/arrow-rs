@@ -1292,6 +1292,21 @@ fn test_raw_repetition() {
     }
 }
 
+fn write_in_memory_parquet(
+    cols: Vec<Arc<dyn Array>>,
+    schema: Arc<Schema>,
+    embed_arrow_schema: bool,
+) -> Bytes {
+    let batch = RecordBatch::try_new(schema.clone(), cols).unwrap();
+    let mut parquet_data = vec![];
+
+    let options = ArrowWriterOptions::new().with_skip_arrow_metadata(!embed_arrow_schema);
+    let mut writer = ArrowWriter::try_new_with_options(&mut parquet_data, schema, options).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    Bytes::from(parquet_data)
+}
+
 #[test]
 fn test_arrow_schema_precedence() {
     use arrow_array::types::Int32Type;
@@ -1304,7 +1319,7 @@ fn test_arrow_schema_precedence() {
         vec![Some([Some(1)]), Some([Some(2)])],
     )) as Arc<dyn Array>;
 
-    let schema = {
+    let batch_schema = {
         let mut builder = arrow_schema::SchemaBuilder::new();
         builder.push(Field::new("col1", col1.data_type().clone(), true));
         builder.push(Field::new("col2", col2.data_type().clone(), true));
@@ -1312,13 +1327,7 @@ fn test_arrow_schema_precedence() {
         Arc::new(builder.finish())
     };
 
-    let batch = RecordBatch::try_new(schema, vec![col1, col2, col3]).unwrap();
-
-    let mut parquet_data = vec![];
-    let mut writer = ArrowWriter::try_new(&mut parquet_data, batch.schema(), None).unwrap();
-    writer.write(&batch).unwrap();
-    writer.close().unwrap();
-    let bytes = Bytes::from(parquet_data);
+    let bytes = write_in_memory_parquet(vec![col1, col2, col3], batch_schema.clone(), true);
 
     let int32_field = Arc::new(Field::new("item", arrow_schema::DataType::Int32, true));
 
@@ -1369,7 +1378,7 @@ fn test_arrow_schema_precedence() {
     // overrides provided.
     let reader_options = ArrowReaderOptions::new();
     let reader = ArrowReaderMetadata::load(&bytes, reader_options).unwrap();
-    assert_eq!(reader.schema(), &batch.schema());
+    assert_eq!(reader.schema(), &batch_schema);
 
     // Default Parquet-to-Arrow type mapping used if the embedded arrow
     // schema is skipped.
@@ -1387,4 +1396,74 @@ fn test_arrow_schema_precedence() {
         Arc::new(builder.finish())
     };
     assert_eq!(reader.schema(), &schema);
+}
+
+fn read_arrow_schema(
+    bytes: &Bytes,
+    skip_arrow_schema: bool,
+    add_adjusted_to_utc_key: bool,
+) -> SchemaRef {
+    let arrow_reader_options = ArrowReaderOptions::new()
+        .with_skip_arrow_metadata(skip_arrow_schema)
+        .with_add_time_adjusted_to_utc_key(add_adjusted_to_utc_key);
+    let arrow_reader = ArrowReaderMetadata::load(bytes, arrow_reader_options).unwrap();
+    arrow_reader.schema().clone()
+}
+
+use rstest::*;
+
+#[rstest]
+#[case::write_arrow_schema(true)]
+#[case::do_not_write_arrow_schema(false)]
+fn test_time_adjusted_to_utc_flag(#[case] embed_arrow_schema: bool) {
+    use arrow_array::{Time32MillisecondArray, Time64MicrosecondArray};
+    use std::collections::HashMap;
+
+    let col1 = Arc::new(Time32MillisecondArray::from_value(10i32, 2)) as Arc<dyn Array>;
+    let col2 = Arc::new(Time64MicrosecondArray::from_value(400i64, 2)) as Arc<dyn Array>;
+    let col3 = Arc::new(Time32MillisecondArray::from_value(10i32, 2)) as Arc<dyn Array>;
+    let col4 = Arc::new(Time64MicrosecondArray::from_value(400i64, 2)) as Arc<dyn Array>;
+
+    let metadata = HashMap::from_iter(vec![("adjusted_to_utc".to_string(), String::new())]);
+    let batch_schema = {
+        let mut builder = arrow_schema::SchemaBuilder::new();
+        builder.push(
+            Field::new("col1", col1.data_type().clone(), true).with_metadata(metadata.clone()),
+        );
+        builder.push(
+            Field::new("col2", col2.data_type().clone(), true).with_metadata(metadata.clone()),
+        );
+        builder.push(Field::new("col3", col3.data_type().clone(), true));
+        builder.push(Field::new("col4", col4.data_type().clone(), true));
+        Arc::new(builder.finish())
+    };
+    let bytes = write_in_memory_parquet(
+        vec![col1, col2, col3, col4],
+        batch_schema.clone(),
+        embed_arrow_schema,
+    );
+
+    // skip_arrow_schema=false, add_time_adjusted_to_utc_key=false
+    let schema = read_arrow_schema(&bytes, false, false);
+    let fields = schema.fields();
+    assert!(fields.iter().all(|f| f.metadata().is_empty()));
+
+    // skip_arrow_schema=false, add_time_adjusted_to_utc_key=true
+    let schema = read_arrow_schema(&bytes, false, true);
+    assert_eq!(schema, batch_schema);
+
+    // skip_arrow_schema=true, add_time_adjusted_to_utc_key=true
+    let schema = read_arrow_schema(&bytes, true, true);
+    assert_eq!(schema, batch_schema);
+
+    // skip_arrow_schema=true, add_time_adjusted_to_utc_key=false
+    let schema = read_arrow_schema(&bytes, false, true);
+    if embed_arrow_schema {
+        // adjusted_to_utc round-tripped if the Arrow
+        // schema was embedded at write-time.
+        assert_eq!(schema, batch_schema);
+    } else {
+        let fields = schema.fields();
+        assert!(fields.iter().all(|f| f.metadata().is_empty()));
+    }
 }

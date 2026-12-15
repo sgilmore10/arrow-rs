@@ -847,16 +847,16 @@ fn convert_field(
         && is_arrow_time32_or_time64(arrow_field.data_type())
         && is_adjusted_to_utc_parquet_time_type(parquet_type)
     {
-        // Add ADJUSTED_TO_UTC_KEY=true to the field metadata.
+        // Add ADJUSTED_TO_UTC_KEY as a key in the field
+        // metadata.
         //
-        // Only add this key if the parquet type is a Time type
-        // with adjustedToUTC=true because the parquet writer
-        // only checks for the existence of this key
-        // in the field metadata when constructing
-        // a Parquet Time type from an Arrow Time32 or Time64
+        // The key is only added if the Parquet type is
+        // Time(<unit>, adjustedToUTC=true) because the
+        // parquet writer only checks for the existence
+        // of this key when setting the adjustedToUTC
         // field.
         let metadata_mut = arrow_field.metadata_mut();
-        metadata_mut.insert(crate::arrow::schema::ADJUSTED_TO_UTC_KEY, "true");
+        metadata_mut.insert(crate::arrow::schema::ADJUSTED_TO_UTC_KEY, "");
     }
     Ok(arrow_field)
 }
