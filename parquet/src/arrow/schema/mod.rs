@@ -33,6 +33,8 @@ use crate::arrow::schema::extension::{
 };
 pub(crate) use complex::{ParquetField, ParquetFieldType, VirtualColumnType};
 
+pub(crate) const ADJUSTED_TO_UTC_KEY: &'static str = "adjusted_to_utc";
+
 /// Represents possible Arrow string type variants.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArrowStringType {
@@ -966,7 +968,7 @@ pub(crate) fn arrow_to_parquet_type(field: &Field, coerce_types: bool) -> Result
         }
         DataType::Time32(unit) => Type::primitive_type_builder(name, PhysicalType::INT32)
             .with_logical_type(Some(LogicalType::time(
-                field.metadata().contains_key("adjusted_to_utc"),
+                field.metadata().contains_key(ADJUSTED_TO_UTC_KEY),
                 match unit {
                     TimeUnit::Millisecond => ParquetTimeUnit::MILLIS,
                     u => return Err(arrow_err!("Invalid unit for Time32: {u:?}")),
@@ -977,7 +979,7 @@ pub(crate) fn arrow_to_parquet_type(field: &Field, coerce_types: bool) -> Result
             .build(),
         DataType::Time64(unit) => Type::primitive_type_builder(name, PhysicalType::INT64)
             .with_logical_type(Some(LogicalType::time(
-                field.metadata().contains_key("adjusted_to_utc"),
+                field.metadata().contains_key(ADJUSTED_TO_UTC_KEY),
                 match unit {
                     TimeUnit::Microsecond => ParquetTimeUnit::MICROS,
                     TimeUnit::Nanosecond => ParquetTimeUnit::NANOS,
@@ -2206,7 +2208,7 @@ mod tests {
                 true,
             )
             .with_metadata(HashMap::from_iter(vec![(
-                "adjusted_to_utc".to_string(),
+                ADJUSTED_TO_UTC_KEY.to_string(),
                 String::new(),
             )])),
             Field::new("time_micro", DataType::Time64(TimeUnit::Microsecond), true),
@@ -2216,7 +2218,7 @@ mod tests {
                 true,
             )
             .with_metadata(HashMap::from_iter(vec![(
-                "adjusted_to_utc".to_string(),
+                ADJUSTED_TO_UTC_KEY.to_string(),
                 String::new(),
             )])),
             Field::new(
@@ -3156,5 +3158,11 @@ mod tests {
             options.apply_string_override(DataType::List(item_field.clone())),
             DataType::List(item_field.clone())
         );
+    }
+
+    #[test]
+    fn test_adjusted_to_utc_key_value() {
+        // Sanity check to ensure ADJUSTED_TO_UTC_KEY is not changed.
+        assert_eq!(ADJUSTED_TO_UTC_KEY, "adjusted_to_utc");
     }
 }
