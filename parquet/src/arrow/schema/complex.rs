@@ -8,8 +8,8 @@ use std::sync::Arc;
 use crate::arrow::schema::extension::try_add_extension_type;
 use crate::arrow::schema::primitive::convert_primitive;
 use crate::arrow::schema::virtual_type::{RowGroupIndex, RowNumber};
-use crate::arrow::schema::{ArrowListType, ArrowSchemaOptions, ParquetToArrowSchemaOptions};
-use crate::arrow::{PARQUET_FIELD_ID_META_KEY, ProjectionMask};
+use crate::arrow::schema::{ArrowSchemaOptions, ParquetToArrowSchemaOptions};
+use crate::arrow::{PARQUET_FIELD_ID_META_KEY, ProjectionMask, TIME_ADJUSTED_TO_UTC_KEY};
 use crate::basic::{ConvertedType, LogicalType, Repetition, TimeType};
 use crate::errors::ParquetError;
 use crate::errors::Result;
@@ -819,7 +819,7 @@ fn convert_field(
 
     if arrow_schema_options.time_adjusted_to_utc_metadata && is_arrow_time_type(field.data_type()) && is_parquet_utc_adjusted_time_type(parquet_type) {
         let meta = field.metadata_mut();
-        meta.insert("adjusted_to_utc", "");
+        meta.insert(TIME_ADJUSTED_TO_UTC_KEY, "");
     }
 
     Ok(field)
