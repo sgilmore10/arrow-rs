@@ -10,7 +10,7 @@ use crate::arrow::schema::primitive::convert_primitive;
 use crate::arrow::schema::virtual_type::{RowGroupIndex, RowNumber};
 use crate::arrow::schema::{ArrowListType, ArrowSchemaOptions, ParquetToArrowSchemaOptions};
 use crate::arrow::{PARQUET_FIELD_ID_META_KEY, ProjectionMask};
-use crate::basic::{ConvertedType, Repetition};
+use crate::basic::{ConvertedType, LogicalType, Repetition, TimeType};
 use crate::errors::ParquetError;
 use crate::errors::Result;
 use crate::schema::types::{SchemaDescriptor, Type, TypePtr};
@@ -49,13 +49,10 @@ impl ParquetField {
     /// Converts `self` into an arrow list, with its current type as the field type
     ///
     /// This is used to convert repeated columns, into their arrow representation
-    fn into_list(self, name: &str, list_type_override: Option<&ArrowListType>) -> Self {
-        let item_field = Arc::new(Field::new(name, self.arrow_type.clone(), false));
-        let arrow_type = if let Some(list_type_override) = list_type_override {
-            list_type_override.apply_override(item_field)
-        } else {
-            DataType::List(item_field)
-        };
+    fn into_list(self, name: &str, arrow_schema_options: &ArrowSchemaOptions) -> Self {
+        
+        let arrow_type = DataType::List(Arc::new(Field::new(name, self.arrow_type.clone(), false)));
+        let arrow_type = arrow_schema_options.apply_list_override(arrow_type);
 
         ParquetField {
             rep_level: self.rep_level,
@@ -78,7 +75,7 @@ impl ParquetField {
         self,
         parquet_field_type: &Type,
         list_data_type_hint: Option<DataType>,
-        list_data_type_override: Option<&ArrowListType>,
+        arrow_schema_options: &ArrowSchemaOptions,
     ) -> Result<Self, ParquetError> {
         let arrow_field = match &list_data_type_hint {
             Some(
@@ -100,21 +97,20 @@ impl ParquetField {
             arrow_field,
             // Only add the field id to the list and not to the element
             false,
+            arrow_schema_options,
         )?
         .with_nullable(false);
 
-        let arrow_type = if let Some(list_type_override) = list_data_type_override {
-            list_type_override.apply_override(Arc::new(arrow_field))
-        } else {
-            match list_data_type_hint {
-                Some(DataType::List(_)) => DataType::List(Arc::new(arrow_field)),
-                Some(DataType::LargeList(_)) => DataType::LargeList(Arc::new(arrow_field)),
-                Some(DataType::FixedSizeList(_, len)) => {
-                    DataType::FixedSizeList(Arc::new(arrow_field), len)
-                }
-                _ => DataType::List(Arc::new(arrow_field)),
+      
+        let arrow_type = match list_data_type_hint {
+            Some(DataType::List(_)) => DataType::List(Arc::new(arrow_field)),
+            Some(DataType::LargeList(_)) => DataType::LargeList(Arc::new(arrow_field)),
+            Some(DataType::FixedSizeList(_, len)) => {
+                DataType::FixedSizeList(Arc::new(arrow_field), len)
             }
+            _ => DataType::List(Arc::new(arrow_field)),
         };
+        let arrow_type = arrow_schema_options.apply_list_override(arrow_type);
 
         Ok(ParquetField {
             rep_level: self.rep_level,
@@ -261,16 +257,15 @@ impl Visitor {
             },
         };
 
-        let list_type_override = &context.arrow_schema_options.list_override;
         Ok(Some(match repetition {
             Repetition::REPEATED if context.treat_repeated_as_list_arrow_hint => primitive_field
                 .into_list_with_arrow_list_hint(
                     primitive_type,
                     context.data_type,
-                    list_type_override.as_ref(),
+                    &context.arrow_schema_options,
                 )?,
             Repetition::REPEATED => {
-                primitive_field.into_list(primitive_type.name(), list_type_override.as_ref())
+                primitive_field.into_list(primitive_type.name(), &context.arrow_schema_options)
             }
             _ => primitive_field,
         }))
@@ -368,7 +363,7 @@ impl Visitor {
             if let Some(child) = self.dispatch(parquet_field, child_ctx)? {
                 // The child type returned may be different from what is encoded in the arrow
                 // schema in the event of a mismatch or a projection
-                child_fields.push(convert_field(parquet_field, &child, arrow_field, true)?);
+                child_fields.push(convert_field(parquet_field, &child, arrow_field, true, &context.arrow_schema_options)?);
                 children.push(child);
             }
         }
@@ -392,10 +387,10 @@ impl Visitor {
                 .into_list_with_arrow_list_hint(
                     struct_type,
                     context.data_type,
-                    list_type_override.as_ref(),
+                    &context.arrow_schema_options,
                 )?,
             Repetition::REPEATED => {
-                struct_field.into_list(struct_type.name(), list_type_override.as_ref())
+                struct_field.into_list(struct_type.name(), &context.arrow_schema_options)
             }
             _ => struct_field,
         }))
@@ -517,11 +512,11 @@ impl Visitor {
         match (maybe_key, maybe_value) {
             (Some(key), Some(value)) => {
                 let key_field = Arc::new(
-                    convert_field(map_key, &key, arrow_key, true)?
+                    convert_field(map_key, &key, arrow_key, true, &context.arrow_schema_options)?
                         // The key is always non-nullable (#5630)
                         .with_nullable(false),
                 );
-                let value_field = Arc::new(convert_field(map_value, &value, arrow_value, true)?);
+                let value_field = Arc::new(convert_field(map_value, &value, arrow_value, true, &context.arrow_schema_options)?);
                 let field_metadata = arrow_map
                     .map(|field| field.metadata().clone())
                     .unwrap_or_default();
@@ -666,7 +661,7 @@ impl Visitor {
 
         match self.dispatch(item_type, new_context) {
             Ok(Some(item)) => {
-                let item_field = Arc::new(convert_field(item_type, &item, arrow_field, true)?);
+                let item_field = Arc::new(convert_field(item_type, &item, arrow_field, true, &context.arrow_schema_options)?);
 
                 // Use arrow type as hint for index size
                 let arrow_type = match context.data_type {
@@ -765,6 +760,18 @@ pub(super) fn convert_virtual_field(
     })
 }
 
+fn is_arrow_time_type(arrow_type: &DataType) -> bool {
+    matches!(arrow_type, DataType::Time32(..) | DataType::Time64(..))
+}
+
+
+fn is_parquet_utc_adjusted_time_type(parquet_type: &Type) -> bool {
+    let logical_type = parquet_type.get_basic_info().logical_type_ref();
+    logical_type.map_or(false, |lt: &LogicalType| 
+        matches!(lt, LogicalType::Time(TimeType {is_adjusted_to_u_t_c: true, ..}))
+    )
+}
+
 /// Computes the Arrow [`Field`] for a child column
 ///
 /// The resulting Arrow [`Field`] will have the type dictated by the Parquet `field`, a name
@@ -774,12 +781,13 @@ fn convert_field(
     field: &ParquetField,
     arrow_hint: Option<&Field>,
     add_field_id: bool,
+    arrow_schema_options: &ArrowSchemaOptions
 ) -> Result<Field, ParquetError> {
     let name = parquet_type.name();
     let data_type = field.arrow_type.clone();
     let nullable = field.nullable;
 
-    match arrow_hint {
+    let mut field = match arrow_hint {
         Some(hint) => {
             // If the inferred type is a dictionary, preserve dictionary metadata
             #[expect(deprecated)]
@@ -807,7 +815,14 @@ fn convert_field(
             }
             try_add_extension_type(ret, parquet_type)
         }
+    }?;
+
+    if arrow_schema_options.time_adjusted_to_utc_metadata && is_arrow_time_type(field.data_type()) && is_parquet_utc_adjusted_time_type(parquet_type) {
+        let meta = field.metadata_mut();
+        meta.insert("adjusted_to_utc", "");
     }
+
+    Ok(field)
 }
 
 /// Computes the [`ParquetField`] for the provided [`SchemaDescriptor`] with `leaf_columns` listing
