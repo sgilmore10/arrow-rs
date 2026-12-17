@@ -1181,7 +1181,8 @@ impl ArrowReaderMetadata {
                     &ArrowSchemaOptions::default()
                         .with_string_override(options.arrow_string_type)
                         .with_binary_override(options.arrow_binary_type)
-                        .with_list_override(options.arrow_list_type),
+                        .with_list_override(options.arrow_list_type)
+                        .with_time_adjusted_to_utc_metadata(options.time_adjusted_to_utc_metadata),
                 )?;
 
                 Ok(Self {
