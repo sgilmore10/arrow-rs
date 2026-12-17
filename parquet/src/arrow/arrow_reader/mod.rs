@@ -598,6 +598,8 @@ pub struct ArrowReaderOptions {
     pub(crate) file_decryption_properties: Option<Arc<FileDecryptionProperties>>,
 
     virtual_columns: Vec<FieldRef>,
+
+    time_adjusted_to_utc_metadata: bool
 }
 
 impl ArrowReaderOptions {
@@ -765,6 +767,15 @@ impl ArrowReaderOptions {
     /// Takes precedence over any embedded Arrow schema in the metadata.
     pub fn with_arrow_list_type(mut self, list_type: Option<ArrowListType>) -> Self {
         self.arrow_list_type = list_type;
+        self
+    }
+
+    /// Whether "adjusted_to_utc" should be inserted into the metadata map for Arrow time fields
+    /// that correspond to UTC-adjusted Parquet Time columns.
+    /// 
+    /// Ignored if an Arrow schema hint is provided via [`ArrowReaderOptions::with_schema`].
+    pub fn with_time_adjusted_to_utc(mut self, time_adjusted_to_utc: bool) -> Self {
+        self.time_adjusted_to_utc_metadata = time_adjusted_to_utc;
         self
     }
 
