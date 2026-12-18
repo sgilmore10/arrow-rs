@@ -1483,7 +1483,7 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
     // the embedded Arrow time field has "adjusted_to_utc" as a key in its metadata.
     let message = "
         message schema {
-            OPTIONAL INT32 Col1 (Time(isAdjustedToUTC=false, tmeUnit=millisecond));
+            OPTIONAL INT32 Col1 (Time(isAdjustedToUTC=false, timeUnit=millisecond));
         }
     ";
 
@@ -1507,10 +1507,9 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
     let options = ArrowReaderOptions::new().with_time_adjusted_to_utc_metadata(true);
     let schema = read_arrow_schema(&bytes, options);
     assert!(
-        schema
+        !schema
             .field(0)
             .metadata()
             .contains_key(TIME_ADJUSTED_TO_UTC_KEY)
-            == false
     );
 }
