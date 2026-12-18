@@ -514,15 +514,9 @@ impl Visitor {
         match (maybe_key, maybe_value) {
             (Some(key), Some(value)) => {
                 let key_field = Arc::new(
-                    convert_field(
-                        map_key,
-                        &key,
-                        arrow_key,
-                        true,
-                        context.arrow_schema_options,
-                    )?
-                    // The key is always non-nullable (#5630)
-                    .with_nullable(false),
+                    convert_field(map_key, &key, arrow_key, true, context.arrow_schema_options)?
+                        // The key is always non-nullable (#5630)
+                        .with_nullable(false),
                 );
                 let value_field = Arc::new(convert_field(
                     map_value,
@@ -784,16 +778,24 @@ fn is_arrow_time_type(arrow_type: &DataType) -> bool {
     matches!(arrow_type, DataType::Time32(..) | DataType::Time64(..))
 }
 
-fn is_parquet_utc_adjusted_time_type(parquet_type: &Type) -> bool {
+// fn is_parquet_utc_adjusted_time_type(parquet_type: &Type) -> bool {
+//     let logical_type = parquet_type.get_basic_info().logical_type_ref();
+//     logical_type.map_or(false, |lt: &LogicalType| {
+//         matches!(
+//             lt,
+//             LogicalType::Time(TimeType {
+//                 is_adjusted_to_u_t_c: true,
+//                 ..
+//             })
+//         )
+//     })
+// }
+
+fn try_extract_logical_time_type_info(parquet_type: &Type) -> Option<&TimeType> {
     let logical_type = parquet_type.get_basic_info().logical_type_ref();
-    logical_type.map_or(false, |lt: &LogicalType| {
-        matches!(
-            lt,
-            LogicalType::Time(TimeType {
-                is_adjusted_to_u_t_c: true,
-                ..
-            })
-        )
+    logical_type.map_or(None, |lt: &LogicalType| match lt {
+        LogicalType::Time(time_type) => Some(time_type),
+        _ => None,
     })
 }
 
@@ -844,10 +846,16 @@ fn convert_field(
 
     if arrow_schema_options.time_adjusted_to_utc_metadata
         && is_arrow_time_type(field.data_type())
-        && is_parquet_utc_adjusted_time_type(parquet_type)
+        && let Some(time_type) = try_extract_logical_time_type_info(parquet_type)
     {
         let meta = field.metadata_mut();
-        meta.insert(TIME_ADJUSTED_TO_UTC_KEY, "");
+        if time_type.is_adjusted_to_u_t_c {
+            meta.insert(TIME_ADJUSTED_TO_UTC_KEY, "");
+        } else {
+            // Remove the key if it is present and the Parquet Time
+            // type is not adjusted to UTC.
+            meta.remove(TIME_ADJUSTED_TO_UTC_KEY);
+        }
     }
 
     Ok(field)

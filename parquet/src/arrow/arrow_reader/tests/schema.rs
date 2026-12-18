@@ -7,7 +7,6 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::arrow::PARQUET_FIELD_ID_META_KEY;
 use crate::arrow::arrow_writer::ArrowWriterOptions;
 use crate::arrow::schema::{ArrowBinaryType, ArrowListType, ArrowStringType};
 use crate::basic::EncodingMask;
@@ -1295,9 +1294,8 @@ fn test_raw_repetition() {
     }
 }
 
-fn write_in_memory_parquet(batch: &RecordBatch, embed_arrow_schema: bool) -> Bytes {
+fn write_in_memory_parquet(batch: &RecordBatch, options: ArrowWriterOptions) -> Bytes {
     let mut parquet_data = vec![];
-    let options = ArrowWriterOptions::new().with_skip_arrow_metadata(!embed_arrow_schema);
     let mut writer =
         ArrowWriter::try_new_with_options(&mut parquet_data, batch.schema(), options).unwrap();
     writer.write(&batch).unwrap();
@@ -1332,7 +1330,9 @@ fn test_arrow_schema_precedence() {
     let col2 = BinaryArray::from_opt_vec(vec![Some(b"one")]);
     let col3 = LargeListArray::from_iter_primitive::<Int32Type, _, _>(vec![Some([Some(1)])]);
     let batch = create_record_batch(&[Arc::new(col1), Arc::new(col2), Arc::new(col3)]);
-    let bytes = write_in_memory_parquet(&batch, true);
+
+    let options = ArrowWriterOptions::new().with_skip_arrow_metadata(false);
+    let bytes = write_in_memory_parquet(&batch, options);
 
     let int32_field = Arc::new(Field::new("item", arrow_schema::DataType::Int32, true));
 
@@ -1404,6 +1404,7 @@ use rstest::*;
 
 #[rstest]
 fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema: bool) {
+    use crate::arrow::schema::TIME_ADJUSTED_TO_UTC_KEY;
     use arrow_array::{Time32MillisecondArray, Time64MicrosecondArray};
 
     let col1 = Time32MillisecondArray::from(vec![100, 10]);
@@ -1418,10 +1419,7 @@ fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema:
         Arc::new(col4),
     ]);
     let batch_schema = batch.schema();
-    let metadata = HashMap::from([(
-        crate::arrow::schema::TIME_ADJUSTED_TO_UTC_KEY.to_string(),
-        "".to_string(),
-    )]);
+    let metadata = HashMap::from([(TIME_ADJUSTED_TO_UTC_KEY.to_string(), "".to_string())]);
     let fields = vec![
         batch_schema
             .field(0)
@@ -1438,33 +1436,81 @@ fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema:
     let schema_with_metadata = Arc::new(Schema::new(Fields::from(fields)));
     let batch = batch.with_schema(schema_with_metadata.clone()).unwrap();
 
-    let bytes = write_in_memory_parquet(&batch, embed_arrow_schema);
+    let options = ArrowWriterOptions::new().with_skip_arrow_metadata(!embed_arrow_schema);
+    let bytes = write_in_memory_parquet(&batch, options);
 
-    // Neither check the isAdjustedToUTC parameter nor read the embedded Arrow schema (if present)
+    // time_adjusted_to_utc = false and skip_arrow_metadata = true
     let options = ArrowReaderOptions::new()
-        .with_time_adjusted_to_utc(false)
+        .with_time_adjusted_to_utc_metadata(false)
         .with_skip_arrow_metadata(true);
     assert_eq!(read_arrow_schema(&bytes, options), schema_without_metadata);
 
-    // Check the isAdjustedToUTC parameter but skip reading the embedded Arrow metadata.
+    // time_adjusted_to_utc = true and skip_arrow_metadata = true
     let options = ArrowReaderOptions::new()
-        .with_time_adjusted_to_utc(true)
+        .with_time_adjusted_to_utc_metadata(true)
         .with_skip_arrow_metadata(true);
     assert_eq!(read_arrow_schema(&bytes, options), schema_with_metadata);
 
-    // Check the isAdjustedToUTC parameter and read the embedded Arrow schema (if present)
+    // time_adjusted_to_utc = true and skip_arrow_metadata = false
     let options = ArrowReaderOptions::new()
-        .with_time_adjusted_to_utc(true)
+        .with_time_adjusted_to_utc_metadata(true)
         .with_skip_arrow_metadata(false);
     assert_eq!(read_arrow_schema(&bytes, options), schema_with_metadata);
 
-    // Don't inspect parquet Time type isAdjustedToUTC paarameter, but do read the embedded Arrow schema (if present)
+    // time_adjusted_to_utc = false and skip_arrow_metadata = false
     let options = ArrowReaderOptions::new()
-        .with_time_adjusted_to_utc(false)
+        .with_time_adjusted_to_utc_metadata(false)
         .with_skip_arrow_metadata(false);
     if embed_arrow_schema {
         assert_eq!(read_arrow_schema(&bytes, options), schema_with_metadata);
     } else {
         assert_eq!(read_arrow_schema(&bytes, options), schema_without_metadata);
     }
+}
+
+#[test]
+fn test_time_adjusted_to_utc_metadata_removes_key() {
+    use crate::arrow::schema::TIME_ADJUSTED_TO_UTC_KEY;
+    use arrow_array::Time32MillisecondArray;
+
+    let metadata = HashMap::from([(TIME_ADJUSTED_TO_UTC_KEY.to_string(), "".to_string())]);
+    let col1 = Time32MillisecondArray::from(vec![100, 10]);
+    let field = Field::new("col1", col1.data_type().clone(), false).with_metadata(metadata);
+    let schema = SchemaRef::new(Schema::new(Fields::from(vec![field])));
+    let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(col1)]).unwrap();
+
+    // Write a Parquet file with a single Time column where isAdjustedToUTC=false, but
+    // the embedded Arrow time field has "adjusted_to_utc" as a key in its metadata.
+    let message = "
+        message schema {
+            OPTIONAL INT32 Col1 (Time(isAdjustedToUTC=false, tmeUnit=millisecond));
+        }
+    ";
+
+    let message_type = parse_message_type(message).expect("Valid Parquet Schema");
+    let descriptor = SchemaDescriptor::new(Arc::new(message_type));
+
+    let options = ArrowWriterOptions::new().with_parquet_schema(descriptor);
+    let bytes = write_in_memory_parquet(&batch, options);
+
+    // The "adjusted_to_utc" key is present.
+    let options = ArrowReaderOptions::new();
+    let schema = read_arrow_schema(&bytes, options);
+    assert!(
+        schema
+            .field(0)
+            .metadata()
+            .contains_key(TIME_ADJUSTED_TO_UTC_KEY)
+    );
+
+    // The "adjusted_to_utc" key is NOT present.
+    let options = ArrowReaderOptions::new().with_time_adjusted_to_utc_metadata(true);
+    let schema = read_arrow_schema(&bytes, options);
+    assert!(
+        schema
+            .field(0)
+            .metadata()
+            .contains_key(TIME_ADJUSTED_TO_UTC_KEY)
+            == false
+    );
 }
