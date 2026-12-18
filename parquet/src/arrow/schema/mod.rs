@@ -36,8 +36,7 @@ pub(crate) use complex::{ParquetField, ParquetFieldType, VirtualColumnType};
 /// Key inserted into the metadata of Arrow time fields derived from Parquet
 /// time columns with `isAdjustedToUTC=true`.
 /// 
-/// See [`crate::arrow::arrow_reader::ArrowReaderOptions::with_time_adjusted_to_utc_metadata`]
-/// for details.
+/// See [`crate::arrow::arrow_reader::ArrowReaderOptions`] for details.
 pub const TIME_ADJUSTED_TO_UTC_KEY: &str = "adjusted_to_utc";
 
 /// Represents possible Arrow string type variants.
