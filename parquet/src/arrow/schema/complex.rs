@@ -778,25 +778,12 @@ fn is_arrow_time_type(arrow_type: &DataType) -> bool {
     matches!(arrow_type, DataType::Time32(..) | DataType::Time64(..))
 }
 
-// fn is_parquet_utc_adjusted_time_type(parquet_type: &Type) -> bool {
-//     let logical_type = parquet_type.get_basic_info().logical_type_ref();
-//     logical_type.map_or(false, |lt: &LogicalType| {
-//         matches!(
-//             lt,
-//             LogicalType::Time(TimeType {
-//                 is_adjusted_to_u_t_c: true,
-//                 ..
-//             })
-//         )
-//     })
-// }
-
 fn try_extract_logical_time_type_info(parquet_type: &Type) -> Option<&TimeType> {
-    let logical_type = parquet_type.get_basic_info().logical_type_ref();
-    logical_type.and_then(|lt| match lt {
+    let logical_type = parquet_type.get_basic_info().logical_type_ref()?;
+    match logical_type {
         LogicalType::Time(time_type) => Some(time_type),
-        _ => None,
-    })
+        _ => None
+    }
 }
 
 /// Computes the Arrow [`Field`] for a child column
