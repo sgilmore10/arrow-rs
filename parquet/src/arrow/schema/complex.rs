@@ -260,10 +260,10 @@ impl Visitor {
                 .into_list_with_arrow_list_hint(
                     primitive_type,
                     context.data_type,
-                    &context.arrow_schema_options,
+                    context.arrow_schema_options,
                 )?,
             Repetition::REPEATED => {
-                primitive_field.into_list(primitive_type.name(), &context.arrow_schema_options)
+                primitive_field.into_list(primitive_type.name(), context.arrow_schema_options)
             }
             _ => primitive_field,
         }))
@@ -366,7 +366,7 @@ impl Visitor {
                     &child,
                     arrow_field,
                     true,
-                    &context.arrow_schema_options,
+                    context.arrow_schema_options,
                 )?);
                 children.push(child);
             }
@@ -389,10 +389,10 @@ impl Visitor {
                 .into_list_with_arrow_list_hint(
                     struct_type,
                     context.data_type,
-                    &context.arrow_schema_options,
+                    context.arrow_schema_options,
                 )?,
             Repetition::REPEATED => {
-                struct_field.into_list(struct_type.name(), &context.arrow_schema_options)
+                struct_field.into_list(struct_type.name(), context.arrow_schema_options)
             }
             _ => struct_field,
         }))
@@ -519,7 +519,7 @@ impl Visitor {
                         &key,
                         arrow_key,
                         true,
-                        &context.arrow_schema_options,
+                        context.arrow_schema_options,
                     )?
                     // The key is always non-nullable (#5630)
                     .with_nullable(false),
@@ -529,7 +529,7 @@ impl Visitor {
                     &value,
                     arrow_value,
                     true,
-                    &context.arrow_schema_options,
+                    context.arrow_schema_options,
                 )?);
                 let field_metadata = arrow_map
                     .map(|field| field.metadata().clone())
@@ -680,7 +680,7 @@ impl Visitor {
                     &item,
                     arrow_field,
                     true,
-                    &context.arrow_schema_options,
+                    context.arrow_schema_options,
                 )?);
 
                 // Use arrow type as hint for index size
