@@ -1329,7 +1329,7 @@ fn test_arrow_schema_precedence() {
     use arrow_array::{BinaryArray, LargeListArray, LargeStringArray};
 
     let col1 = LargeStringArray::from(vec!["a"]);
-    let col2 = BinaryArray::from_opt_vec(vec![Some(b"one"), Some(b"two")]);
+    let col2 = BinaryArray::from_opt_vec(vec![Some(b"one")]);
     let col3 = LargeListArray::from_iter_primitive::<Int32Type, _, _>(vec![Some([Some(1)])]);
     let batch = create_record_batch(&[Arc::new(col1), Arc::new(col2), Arc::new(col3)]);
     let bytes = write_in_memory_parquet(&batch, true);
