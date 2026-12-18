@@ -4,7 +4,10 @@
 
 //! Schema inference, supplied schemas, type conversions, and column projection.
 
+use std::collections::HashMap;
+
 use super::*;
+use crate::arrow::PARQUET_FIELD_ID_META_KEY;
 use crate::arrow::arrow_writer::ArrowWriterOptions;
 use crate::arrow::schema::{ArrowBinaryType, ArrowListType, ArrowStringType};
 use crate::basic::EncodingMask;
@@ -1295,7 +1298,8 @@ fn test_raw_repetition() {
 fn write_in_memory_parquet(batch: &RecordBatch, embed_arrow_schema: bool) -> Bytes {
     let mut parquet_data = vec![];
     let options = ArrowWriterOptions::new().with_skip_arrow_metadata(!embed_arrow_schema);
-    let mut writer = ArrowWriter::try_new_with_options(&mut parquet_data, batch.schema(), options).unwrap();
+    let mut writer =
+        ArrowWriter::try_new_with_options(&mut parquet_data, batch.schema(), options).unwrap();
     writer.write(&batch).unwrap();
     writer.close().unwrap();
     Bytes::from(parquet_data)
@@ -1309,20 +1313,14 @@ fn read_arrow_schema(bytes: &Bytes, options: ArrowReaderOptions) -> SchemaRef {
 fn create_record_batch(arrays: &[Arc<dyn Array>]) -> RecordBatch {
     let mut builder = arrow_schema::SchemaBuilder::new();
     for (idx, array) in arrays.iter().enumerate() {
-        builder.push(Field::new(format!("col{}", idx + 1), array.data_type().clone(), true));
+        builder.push(Field::new(
+            format!("col{}", idx + 1),
+            array.data_type().clone(),
+            true,
+        ));
     }
     let schema = Arc::new(builder.finish());
     RecordBatch::try_new(schema, arrays.to_vec()).unwrap()
-}
-
-// TODO: Add match for supplying arrow schema
-macro_rules! arrow_reader_options {
-    ($string_type: expr, $binary_type: expr, $list_type: expr) => {{
-        ArrowReaderOptions::new()
-            .with_arrow_string_type(Some($string_type))
-            .with_arrow_binary_type(Some($binary_type))
-            .with_arrow_list_type(Some($list_type))
-    }};
 }
 
 #[test]
@@ -1331,10 +1329,9 @@ fn test_arrow_schema_precedence() {
     use arrow_array::{BinaryArray, LargeListArray, LargeStringArray};
 
     let col1 = LargeStringArray::from(vec!["a"]);
-    let col2 = BinaryArray::from_opt_vec(vec![Some(b"one")]);
+    let col2 = BinaryArray::from_opt_vec(vec![Some(b"one"), Some(b"two")]);
     let col3 = LargeListArray::from_iter_primitive::<Int32Type, _, _>(vec![Some([Some(1)])]);
-
-    let batch = create_record_batch(&[Arc::new(col1),  Arc::new(col2), Arc::new(col3)]);
+    let batch = create_record_batch(&[Arc::new(col1), Arc::new(col2), Arc::new(col3)]);
     let bytes = write_in_memory_parquet(&batch, true);
 
     let int32_field = Arc::new(Field::new("item", arrow_schema::DataType::Int32, true));
@@ -1351,16 +1348,19 @@ fn test_arrow_schema_precedence() {
         ));
         Arc::new(builder.finish())
     };
+    let reader_options = ArrowReaderOptions::new()
+        .with_schema(schema.clone())
+        .with_arrow_string_type(Some(ArrowStringType::Utf8View))
+        .with_arrow_binary_type(Some(ArrowBinaryType::LargeBinary))
+        .with_arrow_list_type(Some(ArrowListType::LargeListView));
 
-    let reader_options = arrow_reader_options!(
-        ArrowStringType::Utf8View, ArrowBinaryType::LargeBinary, ArrowListType::LargeListView
-    ).with_schema(schema.clone());
     assert_eq!(read_arrow_schema(&bytes, reader_options), schema);
 
-     // Supplied type overrides take precedence over embedded arrow schema.
-    let reader_options = arrow_reader_options!(ArrowStringType::Utf8View, ArrowBinaryType::LargeBinary, ArrowListType::LargeListView);
-   
-    let reader = ArrowReaderMetadata::load(&bytes, reader_options).unwrap();
+    // Supplied type overrides take precedence over embedded arrow schema.
+    let reader_options = ArrowReaderOptions::new()
+        .with_arrow_string_type(Some(ArrowStringType::Utf8View))
+        .with_arrow_binary_type(Some(ArrowBinaryType::LargeBinary))
+        .with_arrow_list_type(Some(ArrowListType::LargeListView));
     let schema = {
         let mut builder = arrow_schema::SchemaBuilder::new();
         builder.push(Field::new("col1", arrow_schema::DataType::Utf8View, true));
@@ -1376,18 +1376,16 @@ fn test_arrow_schema_precedence() {
         ));
         Arc::new(builder.finish())
     };
-    assert_eq!(reader.schema(), &schema);
+    assert_eq!(read_arrow_schema(&bytes, reader_options), schema);
 
     // Embedded arrow schema takes precedence if neither arrow schema nor type
     // overrides provided.
     let reader_options = ArrowReaderOptions::new();
-    let reader = ArrowReaderMetadata::load(&bytes, reader_options).unwrap();
-    assert_eq!(reader.schema(), &batch.schema());
+    assert_eq!(read_arrow_schema(&bytes, reader_options), batch.schema());
 
     // Default Parquet-to-Arrow type mapping used if the embedded arrow
     // schema is skipped.
     let reader_options = ArrowReaderOptions::new().with_skip_arrow_metadata(true);
-    let reader = ArrowReaderMetadata::load(&bytes, reader_options).unwrap();
     let schema = {
         let mut builder = arrow_schema::SchemaBuilder::new();
         builder.push(Field::new("col1", arrow_schema::DataType::Utf8, true));
@@ -1399,5 +1397,74 @@ fn test_arrow_schema_precedence() {
         ));
         Arc::new(builder.finish())
     };
-    assert_eq!(reader.schema(), &schema);
+    assert_eq!(read_arrow_schema(&bytes, reader_options), schema);
+}
+
+use rstest::*;
+
+#[rstest]
+fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema: bool) {
+    use arrow_array::{Time32MillisecondArray, Time64MicrosecondArray};
+
+    let col1 = Time32MillisecondArray::from(vec![100, 10]);
+    let col2 = Time32MillisecondArray::from(vec![5, 50]);
+    let col3 = Time64MicrosecondArray::from(vec![100, 10]);
+    let col4 = Time64MicrosecondArray::from(vec![5, 50]);
+
+    let batch = create_record_batch(&[
+        Arc::new(col1),
+        Arc::new(col2),
+        Arc::new(col3),
+        Arc::new(col4),
+    ]);
+    let batch_schema = batch.schema();
+    let metadata = HashMap::from([(
+        crate::arrow::schema::TIME_ADJUSTED_TO_UTC_KEY.to_string(),
+        "".to_string(),
+    )]);
+    let fields = vec![
+        batch_schema
+            .field(0)
+            .clone()
+            .with_metadata(metadata.clone()),
+        batch_schema.field(1).clone(),
+        batch_schema
+            .field(2)
+            .clone()
+            .with_metadata(metadata.clone()),
+        batch_schema.field(3).clone(),
+    ];
+    let schema_without_metadata = batch.schema();
+    let schema_wth_metadata = Arc::new(Schema::new(Fields::from(fields)));
+    let batch = batch.with_schema(schema_wth_metadata.clone()).unwrap();
+
+    let bytes = write_in_memory_parquet(&batch, embed_arrow_schema);
+
+    // Neither check the isAdjustedToUTC parameter nor read the embedded Arrow schema (if present)
+    let options = ArrowReaderOptions::new()
+        .with_time_adjusted_to_utc(false)
+        .with_skip_arrow_metadata(true);
+    assert_eq!(read_arrow_schema(&bytes, options), schema_without_metadata);
+
+    // Check the isAdjustedToUTC parameter but skip reading the embedded Arrow metadata.
+    let options = ArrowReaderOptions::new()
+        .with_time_adjusted_to_utc(true)
+        .with_skip_arrow_metadata(true);
+    assert_eq!(read_arrow_schema(&bytes, options), schema_wth_metadata);
+
+    // Check the isAdjustedToUTC parameter and read the embedded Arrow schema (if present)
+    let options = ArrowReaderOptions::new()
+        .with_time_adjusted_to_utc(true)
+        .with_skip_arrow_metadata(false);
+    assert_eq!(read_arrow_schema(&bytes, options), schema_wth_metadata);
+
+    // Don't inspect parquet Time type isAdjustedToUTC paarameter, but do read the embedded Arrow schema (if present)
+    let options = ArrowReaderOptions::new()
+        .with_time_adjusted_to_utc(false)
+        .with_skip_arrow_metadata(false);
+    if embed_arrow_schema {
+        assert_eq!(read_arrow_schema(&bytes, options), schema_wth_metadata);
+    } else {
+        assert_eq!(read_arrow_schema(&bytes, options), schema_without_metadata);
+    }
 }

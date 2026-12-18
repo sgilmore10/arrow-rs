@@ -110,7 +110,7 @@ pub(crate) struct ArrowSchemaOptions {
     pub(crate) string_override: Option<ArrowStringType>,
     pub(crate) binary_override: Option<ArrowBinaryType>,
     pub(crate) list_override: Option<ArrowListType>,
-    pub(crate) time_adjusted_to_utc_metadata: bool
+    pub(crate) time_adjusted_to_utc_metadata: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -177,7 +177,10 @@ impl ArrowSchemaOptions {
         self
     }
 
-    pub(crate) fn with_time_adjusted_to_utc_metadata(mut self, time_adjusted_to_utc_metadata: bool) -> Self {
+    pub(crate) fn with_time_adjusted_to_utc_metadata(
+        mut self,
+        time_adjusted_to_utc_metadata: bool,
+    ) -> Self {
         self.time_adjusted_to_utc_metadata = time_adjusted_to_utc_metadata;
         self
     }

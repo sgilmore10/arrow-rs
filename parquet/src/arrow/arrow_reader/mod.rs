@@ -599,7 +599,7 @@ pub struct ArrowReaderOptions {
 
     virtual_columns: Vec<FieldRef>,
 
-    time_adjusted_to_utc_metadata: bool
+    time_adjusted_to_utc_metadata: bool,
 }
 
 impl ArrowReaderOptions {
@@ -772,7 +772,7 @@ impl ArrowReaderOptions {
 
     /// Whether "adjusted_to_utc" should be inserted into the metadata map for Arrow time fields
     /// that correspond to UTC-adjusted Parquet Time columns.
-    /// 
+    ///
     /// Ignored if an Arrow schema hint is provided via [`ArrowReaderOptions::with_schema`].
     pub fn with_time_adjusted_to_utc(mut self, time_adjusted_to_utc: bool) -> Self {
         self.time_adjusted_to_utc_metadata = time_adjusted_to_utc;
