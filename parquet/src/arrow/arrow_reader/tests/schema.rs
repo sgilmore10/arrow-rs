@@ -1435,8 +1435,8 @@ fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema:
         batch_schema.field(3).clone(),
     ];
     let schema_without_metadata = batch.schema();
-    let schema_wth_metadata = Arc::new(Schema::new(Fields::from(fields)));
-    let batch = batch.with_schema(schema_wth_metadata.clone()).unwrap();
+    let schema_with_metadata = Arc::new(Schema::new(Fields::from(fields)));
+    let batch = batch.with_schema(schema_with_metadata.clone()).unwrap();
 
     let bytes = write_in_memory_parquet(&batch, embed_arrow_schema);
 
@@ -1450,20 +1450,20 @@ fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema:
     let options = ArrowReaderOptions::new()
         .with_time_adjusted_to_utc(true)
         .with_skip_arrow_metadata(true);
-    assert_eq!(read_arrow_schema(&bytes, options), schema_wth_metadata);
+    assert_eq!(read_arrow_schema(&bytes, options), schema_with_metadata);
 
     // Check the isAdjustedToUTC parameter and read the embedded Arrow schema (if present)
     let options = ArrowReaderOptions::new()
         .with_time_adjusted_to_utc(true)
         .with_skip_arrow_metadata(false);
-    assert_eq!(read_arrow_schema(&bytes, options), schema_wth_metadata);
+    assert_eq!(read_arrow_schema(&bytes, options), schema_with_metadata);
 
     // Don't inspect parquet Time type isAdjustedToUTC paarameter, but do read the embedded Arrow schema (if present)
     let options = ArrowReaderOptions::new()
         .with_time_adjusted_to_utc(false)
         .with_skip_arrow_metadata(false);
     if embed_arrow_schema {
-        assert_eq!(read_arrow_schema(&bytes, options), schema_wth_metadata);
+        assert_eq!(read_arrow_schema(&bytes, options), schema_with_metadata);
     } else {
         assert_eq!(read_arrow_schema(&bytes, options), schema_without_metadata);
     }
