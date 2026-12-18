@@ -774,6 +774,8 @@ impl ArrowReaderOptions {
     /// that correspond to UTC-adjusted Parquet Time columns.
     ///
     /// Ignored if an Arrow schema hint is provided via [`ArrowReaderOptions::with_schema`].
+    /// 
+    /// Takes precedence over any embedded Arrow schema in the metadata.
     pub fn with_time_adjusted_to_utc_metadata(mut self, time_adjusted_to_utc: bool) -> Self {
         self.time_adjusted_to_utc_metadata = time_adjusted_to_utc;
         self

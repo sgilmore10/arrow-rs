@@ -1298,7 +1298,7 @@ fn write_in_memory_parquet(batch: &RecordBatch, options: ArrowWriterOptions) -> 
     let mut parquet_data = vec![];
     let mut writer =
         ArrowWriter::try_new_with_options(&mut parquet_data, batch.schema(), options).unwrap();
-    writer.write(&batch).unwrap();
+    writer.write(batch).unwrap();
     writer.close().unwrap();
     Bytes::from(parquet_data)
 }
@@ -1419,7 +1419,7 @@ fn test_time_adjusted_to_utc_metadata(#[values(true, false)] embed_arrow_schema:
         Arc::new(col4),
     ]);
     let batch_schema = batch.schema();
-    let metadata = HashMap::from([(TIME_ADJUSTED_TO_UTC_KEY.to_string(), "".to_string())]);
+    let metadata = HashMap::from([(TIME_ADJUSTED_TO_UTC_KEY.to_string(), String::new())]);
     let fields = vec![
         batch_schema
             .field(0)
@@ -1473,7 +1473,7 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
     use crate::arrow::schema::TIME_ADJUSTED_TO_UTC_KEY;
     use arrow_array::Time32MillisecondArray;
 
-    let metadata = HashMap::from([(TIME_ADJUSTED_TO_UTC_KEY.to_string(), "".to_string())]);
+    let metadata = HashMap::from([(TIME_ADJUSTED_TO_UTC_KEY.to_string(), String::new())]);
     let col1 = Time32MillisecondArray::from(vec![100, 10]);
     let field = Field::new("col1", col1.data_type().clone(), false).with_metadata(metadata);
     let schema = SchemaRef::new(Schema::new(Fields::from(vec![field])));
@@ -1483,7 +1483,7 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
     // the embedded Arrow time field has "adjusted_to_utc" as a key in its metadata.
     let message = "
         message schema {
-            OPTIONAL INT32 Col1 (Time(isAdjustedToUTC=false, timeUnit=millisecond));
+            OPTIONAL INT32 Col1 (Time(isAdjustedToUTC=false, timeUnit=MILLIS));
         }
     ";
 

@@ -793,7 +793,7 @@ fn is_arrow_time_type(arrow_type: &DataType) -> bool {
 
 fn try_extract_logical_time_type_info(parquet_type: &Type) -> Option<&TimeType> {
     let logical_type = parquet_type.get_basic_info().logical_type_ref();
-    logical_type.map_or(None, |lt: &LogicalType| match lt {
+    logical_type.and_then(|lt| match lt {
         LogicalType::Time(time_type) => Some(time_type),
         _ => None,
     })
