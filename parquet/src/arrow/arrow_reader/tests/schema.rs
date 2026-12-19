@@ -1479,21 +1479,21 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
     let schema = SchemaRef::new(Schema::new(Fields::from(vec![field])));
     let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(col1)]).unwrap();
 
-    // Write a Parquet file with a single Time column where isAdjustedToUTC=false, but
-    // the embedded Arrow time field has "adjusted_to_utc" as a key in its metadata.
+    // Write a Parquet file whose single column has the logical type
+    // Time(unit=MILLIS, isAdjustedToUTC=false), but the corresponding
+    // embedded arrow field has "adjusted_to_utc" as a key. 
     let message = "
         message schema {
             REQUIRED INT32 col1 (Time(MILLIS, false));
         }
     ";
-
     let message_type = parse_message_type(message).expect("Valid Parquet Schema");
     let descriptor = SchemaDescriptor::new(Arc::new(message_type));
-
     let options = ArrowWriterOptions::new().with_parquet_schema(descriptor);
     let bytes = write_in_memory_parquet(&batch, options);
 
-    // The "adjusted_to_utc" key is present.
+    // Read the arrow schema from the Parquet. The arrow field
+    // should have "adjusted_to_utc" as a metadata key.
     let options = ArrowReaderOptions::new();
     let schema = read_arrow_schema(&bytes, options);
     assert!(
@@ -1503,7 +1503,8 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
             .contains_key(TIME_ADJUSTED_TO_UTC_KEY)
     );
 
-    // The "adjusted_to_utc" key is NOT present.
+    // Read the arrow schema, but specify time_adjusted_to_utc_metadata = true.
+    // The arrow field should NOT have "adjusted_to_utc" as a key.
     let options = ArrowReaderOptions::new().with_time_adjusted_to_utc_metadata(true);
     let schema = read_arrow_schema(&bytes, options);
     assert!(
