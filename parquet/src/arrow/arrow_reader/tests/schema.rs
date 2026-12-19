@@ -1481,7 +1481,7 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
 
     // Write a Parquet file whose single column has the logical type
     // Time(unit=MILLIS, isAdjustedToUTC=false), but the corresponding
-    // embedded arrow field has "adjusted_to_utc" as a key. 
+    // embedded arrow field has "adjusted_to_utc" as a key.
     let message = "
         message schema {
             REQUIRED INT32 col1 (Time(MILLIS, false));
