@@ -1483,7 +1483,7 @@ fn test_time_adjusted_to_utc_metadata_removes_key() {
     // the embedded Arrow time field has "adjusted_to_utc" as a key in its metadata.
     let message = "
         message schema {
-            OPTIONAL INT32 Col1 (Time(isAdjustedToUTC=false, timeunit=MILLIS));
+            REQUIRED INT32 col1 (Time(MILLIS, false));
         }
     ";
 
